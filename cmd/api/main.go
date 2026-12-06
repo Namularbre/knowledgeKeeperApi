@@ -7,6 +7,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+
+	"github.com/Namularbre/knowledgeKeeperApi/internal/documents"
+	docsql "github.com/Namularbre/knowledgeKeeperApi/internal/documents/infra/sql"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"syscall"
 	"time"
 
@@ -88,6 +95,16 @@ func main() {
 	}
 	log.Println("Cohorts schema applied")
 
+	if err := maria.ApplySchema(bootCtx, docsql.Schema); err != nil {
+		log.Fatalf("document schema: %v", err)
+	}
+	awsCfg, err := awsconfig.LoadDefaultConfig(bootCtx, awsconfig.WithRegion(cfg.S3.Region), awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(cfg.S3.AccessKey, cfg.S3.SecretKey, "")))
+	if err != nil {
+		log.Fatalf("S3 config: %v", err)
+	}
+	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) { o.BaseEndpoint = aws.String(cfg.S3.Endpoint); o.UsePathStyle = true })
+	documentService := documents.Service{Repo: documents.SQLRepo{DB: maria.DB()}, Storage: documents.S3Storage{Client: client, Bucket: cfg.S3.Bucket}, MaxSize: cfg.DocumentMaxSizeBytes}
+
 	users := authinfra.NewMySQLUserRepository(maria.DB())
 	refreshes := authinfra.NewMySQLRefreshTokenRepository(maria.DB())
 	hasher := authinfra.NewBcryptHasher(0)
@@ -158,6 +175,8 @@ func main() {
 
 	server := httpserver.NewServer(cfg.Port)
 	server.RegisterRoutes(func(mux *http.ServeMux) {
+		mux.Handle("POST /documents", authhttp.RequireBearer(issuer, documentService))
+		mux.Handle("GET /documents/{id}/download", authhttp.RequireBearer(issuer, documentService))
 		mux.Handle("/auth/register", httpserver.LogMiddleware(authHandlers.Register))
 		mux.Handle("/auth/login", httpserver.LogMiddleware(authHandlers.Login))
 		mux.Handle("/auth/refresh", httpserver.LogMiddleware(authHandlers.Refresh))

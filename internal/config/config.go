@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -24,10 +25,20 @@ type JWTConfig struct {
 	RefreshTTL time.Duration
 }
 
+type S3Config struct {
+	Endpoint  string
+	Region    string
+	Bucket    string
+	AccessKey string
+	SecretKey string
+}
+
 type Config struct {
-	Port string
-	DB   DBConfig
-	JWT  JWTConfig
+	Port                 string
+	DB                   DBConfig
+	JWT                  JWTConfig
+	S3                   S3Config
+	DocumentMaxSizeBytes int64
 }
 
 func LoadFromEnv() (Config, error) {
@@ -55,6 +66,13 @@ func LoadFromEnv() (Config, error) {
 			Secret: getEnv("JWT_SECRET"),
 			Issuer: getEnv("JWT_ISSUER"),
 		},
+		S3: S3Config{
+			Endpoint:  getEnv("S3_ENDPOINT"),
+			Region:    getEnv("S3_REGION"),
+			Bucket:    getEnv("S3_BUCKET"),
+			AccessKey: getEnv("S3_ACCESS_KEY"),
+			SecretKey: getEnv("S3_SECRET_KEY"),
+		},
 	}
 
 	if cfg.Port == "" {
@@ -71,6 +89,9 @@ func LoadFromEnv() (Config, error) {
 	if cfg.JWT.Issuer == "" {
 		cfg.JWT.Issuer = "knowledgeKeeperApi"
 	}
+	if cfg.S3.Endpoint == "" || cfg.S3.Region == "" || cfg.S3.Bucket == "" || cfg.S3.AccessKey == "" || cfg.S3.SecretKey == "" {
+		return Config{}, fmt.Errorf("S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY and S3_SECRET_KEY are required")
+	}
 
 	accessTTL, err := parseDurationOrDefault(getEnv("JWT_TTL"), 15*time.Minute)
 	if err != nil {
@@ -83,6 +104,15 @@ func LoadFromEnv() (Config, error) {
 		return Config{}, fmt.Errorf("invalid JWT_REFRESH_TTL: %w", err)
 	}
 	cfg.JWT.RefreshTTL = refreshTTL
+
+	cfg.DocumentMaxSizeBytes = 10 * 1024 * 1024
+	if raw := getEnv("DOCUMENT_MAX_SIZE_BYTES"); raw != "" {
+		maxSize, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || maxSize < 1 || maxSize > 1024*1024*1024 {
+			return Config{}, fmt.Errorf("invalid DOCUMENT_MAX_SIZE_BYTES")
+		}
+		cfg.DocumentMaxSizeBytes = maxSize
+	}
 
 	return cfg, nil
 }

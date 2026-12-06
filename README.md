@@ -195,3 +195,16 @@ scripts/swag.sh          Regenerate OpenAPI spec
 | Regenerate OpenAPI | `./scripts/swag.sh` |
 | Build production binary | `go build -ldflags "-s -w -X github.com/Namularbre/knowledgeKeeperApi/internal/version.Version=$(cat VERSION)" -o bin/api ./cmd/api` |
 | Tidy dependencies | `go mod tidy` |
+
+### Document storage
+
+Set `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` for the API. The bucket and credentials must already exist. `DOCUMENT_MAX_SIZE_BYTES` sets the file limit (default 10485760, maximum 1073741824). Compose sets the endpoint to `http://garage:3900` and region to `garage`; requests use path-style addressing.
+
+Upload a PDF, DOCX, or UTF-8 plain text file with a bearer access token:
+
+```sh
+curl -X POST http://localhost:8080/documents -H "Authorization: Bearer $TOKEN" -F "file=@notes.txt" -F "name=Notes" -F "description=Example"
+curl -OJ http://localhost:8080/documents/1/download -H "Authorization: Bearer $TOKEN"
+```
+
+Any authenticated user can download a document. The upload response contains its ID and metadata, but not the storage key.
