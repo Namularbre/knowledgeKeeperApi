@@ -16,7 +16,7 @@ func NewDocumentName(raw string) (DocumentName, error) {
 	name := strings.TrimSpace(raw)
 	length := utf8.RuneCountInString(name)
 
-	if length == 0 || length > 200 {
+	if !utf8.ValidString(name) || length == 0 || length > 200 {
 		return DocumentName{}, ErrInvalidDocumentName
 	}
 
