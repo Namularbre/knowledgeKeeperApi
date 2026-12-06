@@ -10,6 +10,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
 	_ "github.com/Namularbre/knowledgeKeeperApi/docs"
 	"github.com/Namularbre/knowledgeKeeperApi/internal/auth/app"
 	authinfra "github.com/Namularbre/knowledgeKeeperApi/internal/auth/infra"
@@ -20,6 +25,10 @@ import (
 	cohorthttp "github.com/Namularbre/knowledgeKeeperApi/internal/cohort/infra/http"
 	cohortsql "github.com/Namularbre/knowledgeKeeperApi/internal/cohort/infra/sql"
 	"github.com/Namularbre/knowledgeKeeperApi/internal/config"
+	documentsapp "github.com/Namularbre/knowledgeKeeperApi/internal/documents/app"
+	documentshttp "github.com/Namularbre/knowledgeKeeperApi/internal/documents/infra/http"
+	documents3 "github.com/Namularbre/knowledgeKeeperApi/internal/documents/infra/s3"
+	docsql "github.com/Namularbre/knowledgeKeeperApi/internal/documents/infra/sql"
 	"github.com/Namularbre/knowledgeKeeperApi/internal/infra/db"
 	httpserver "github.com/Namularbre/knowledgeKeeperApi/internal/infra/http"
 	rolesapp "github.com/Namularbre/knowledgeKeeperApi/internal/roles/app"
@@ -34,7 +43,7 @@ import (
 
 // @title           knowledgeKeeperApi
 // @version         1.0.0
-// @description     Personal knowledge keeper API. Auth (register/login/refresh), and metadata endpoints.
+// @description     Personal knowledge keeper API for authentication, metadata, and owner-managed documents.
 // @BasePath        /
 //
 // @securityDefinitions.apikey BearerAuth
@@ -87,6 +96,36 @@ func main() {
 		log.Fatalf("schema apply error: %v", err)
 	}
 	log.Println("Cohorts schema applied")
+
+	if err := maria.ApplySchema(bootCtx, docsql.Schema); err != nil {
+		log.Fatalf("document schema: %v", err)
+	}
+	awsCfg, err := awsconfig.LoadDefaultConfig(bootCtx, awsconfig.WithRegion(cfg.S3.Region), awsconfig.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(cfg.S3.AccessKey, cfg.S3.SecretKey, "")))
+	if err != nil {
+		log.Fatalf("S3 config: %v", err)
+	}
+	client := s3.NewFromConfig(awsCfg, func(o *s3.Options) { o.BaseEndpoint = aws.String(cfg.S3.Endpoint); o.UsePathStyle = true })
+	documentRepository := docsql.NewMySQLRepository(maria.DB())
+	documentStorage := documents3.NewStorage(client, cfg.S3.Bucket)
+	documentHandlers := documentshttp.Handlers{
+		Upload: documentshttp.UploadHandler{
+			UC: documentsapp.AddDocument{
+				Repository: documentRepository,
+				Storage:    documentStorage,
+				MaxSize:    cfg.DocumentMaxSizeBytes,
+			},
+			MaxSize: cfg.DocumentMaxSizeBytes,
+		},
+		List: documentshttp.ListHandler{
+			UC: documentsapp.ListDocuments{Repository: documentRepository},
+		},
+		Download: documentshttp.DownloadHandler{
+			UC: documentsapp.DownloadDocument{Repository: documentRepository, Storage: documentStorage},
+		},
+		Delete: documentshttp.DeleteHandler{
+			UC: documentsapp.DeleteDocument{Repository: documentRepository, Storage: documentStorage},
+		},
+	}
 
 	users := authinfra.NewMySQLUserRepository(maria.DB())
 	refreshes := authinfra.NewMySQLRefreshTokenRepository(maria.DB())
@@ -158,6 +197,10 @@ func main() {
 
 	server := httpserver.NewServer(cfg.Port)
 	server.RegisterRoutes(func(mux *http.ServeMux) {
+		mux.Handle("POST /documents", httpserver.LogMiddleware(authhttp.RequireBearer(issuer, documentHandlers.Upload)))
+		mux.Handle("GET /documents", httpserver.LogMiddleware(authhttp.RequireBearer(issuer, documentHandlers.List)))
+		mux.Handle("GET /documents/{id}/download", httpserver.LogMiddleware(authhttp.RequireBearer(issuer, documentHandlers.Download)))
+		mux.Handle("DELETE /documents/{id}", httpserver.LogMiddleware(authhttp.RequireBearer(issuer, documentHandlers.Delete)))
 		mux.Handle("/auth/register", httpserver.LogMiddleware(authHandlers.Register))
 		mux.Handle("/auth/login", httpserver.LogMiddleware(authHandlers.Login))
 		mux.Handle("/auth/refresh", httpserver.LogMiddleware(authHandlers.Refresh))

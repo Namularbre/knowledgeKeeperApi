@@ -5,7 +5,6 @@ definitions:
       createdAt:
         type: string
       id:
-        format: int64
         type: integer
       name:
         type: string
@@ -21,7 +20,6 @@ definitions:
       createdAt:
         type: string
       id:
-        format: int64
         type: integer
       label:
         type: string
@@ -33,7 +31,6 @@ definitions:
       createdAt:
         type: string
       id:
-        format: int64
         type: integer
       name:
         type: string
@@ -105,6 +102,43 @@ definitions:
         type: string
     type: object
   internal_cohort_infra_http.ErrorResponse:
+    properties:
+      error:
+        example: invalid_request
+        type: string
+    type: object
+  internal_documents_infra_http.DocumentResponse:
+    properties:
+      content_type:
+        example: text/plain; charset=utf-8
+        type: string
+      created_at:
+        example: "2026-01-02T15:04:05Z"
+        type: string
+      description:
+        example: Week one notes
+        type: string
+      filename:
+        example: notes.txt
+        type: string
+      id:
+        example: 1
+        type: integer
+      name:
+        example: Lecture notes
+        type: string
+      owner_id:
+        example: 42
+        type: integer
+    type: object
+  internal_documents_infra_http.DocumentsResponse:
+    properties:
+      documents:
+        items:
+          $ref: '#/definitions/internal_documents_infra_http.DocumentResponse'
+        type: array
+    type: object
+  internal_documents_infra_http.ErrorResponse:
     properties:
       error:
         example: invalid_request
@@ -205,8 +239,8 @@ definitions:
     type: object
 info:
   contact: {}
-  description: Personal knowledge keeper API. Auth (register/login/refresh), and metadata
-    endpoints.
+  description: Personal knowledge keeper API for authentication, metadata, and owner-managed
+    documents.
   title: knowledgeKeeperApi
   version: 1.0.0
 paths:
@@ -345,13 +379,11 @@ paths:
     post:
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: user_id
         required: true
         type: integer
       - description: Cohort ID
-        format: int64
         in: query
         name: cohort_id
         required: true
@@ -399,7 +431,6 @@ paths:
     get:
       parameters:
       - description: Cohort ID
-        format: int64
         in: query
         name: id
         required: true
@@ -422,7 +453,6 @@ paths:
     get:
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: id
         required: true
@@ -441,13 +471,11 @@ paths:
     delete:
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: user_id
         required: true
         type: integer
       - description: Cohort ID
-        format: int64
         in: query
         name: cohort_id
         required: true
@@ -480,6 +508,155 @@ paths:
       summary: Search cohorts by name
       tags:
       - cohorts
+  /documents:
+    get:
+      description: Returns metadata for documents owned by the authenticated user.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.DocumentsResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List owned documents
+      tags:
+      - documents
+    post:
+      consumes:
+      - multipart/form-data
+      description: Uploads a PDF, DOCX, or UTF-8 plain-text file owned by the authenticated
+        user.
+      parameters:
+      - description: Document file
+        in: formData
+        name: file
+        required: true
+        type: file
+      - description: Document name (up to 200 characters)
+        in: formData
+        name: name
+        required: true
+        type: string
+      - description: Document description
+        in: formData
+        name: description
+        type: string
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.DocumentResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Upload a document
+      tags:
+      - documents
+  /documents/{id}:
+    delete:
+      description: Deletes the document object and its metadata. Documents owned by
+        another user are reported as not found.
+      parameters:
+      - description: Document ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Document deleted
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete an owned document
+      tags:
+      - documents
+  /documents/{id}/download:
+    get:
+      description: Streams the file to its owner. Documents owned by another user
+        are reported as not found.
+      parameters:
+      - description: Document ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+        "502":
+          description: Bad Gateway
+          schema:
+            $ref: '#/definitions/internal_documents_infra_http.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Download an owned document
+      tags:
+      - documents
   /health:
     get:
       description: Returns ok when the server is up. Does not check downstream dependencies.
@@ -498,13 +675,11 @@ paths:
       description: Adds a role to a user and returns the user's updated list of roles.
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: user_id
         required: true
         type: integer
       - description: Role ID
-        format: int64
         in: query
         name: role_id
         required: true
@@ -587,7 +762,6 @@ paths:
       description: Retrieves a single role by its ID.
       parameters:
       - description: Role ID
-        format: int64
         in: query
         name: id
         required: true
@@ -619,7 +793,6 @@ paths:
       description: Retrieves all roles assigned to a given user.
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: id
         required: true
@@ -648,13 +821,11 @@ paths:
         of roles.
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: user_id
         required: true
         type: integer
       - description: Role ID
-        format: int64
         in: query
         name: role_id
         required: true
@@ -718,13 +889,11 @@ paths:
     post:
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: user_id
         required: true
         type: integer
       - description: Subject ID
-        format: int64
         in: query
         name: subject_id
         required: true
@@ -772,7 +941,6 @@ paths:
     get:
       parameters:
       - description: Subject ID
-        format: int64
         in: query
         name: id
         required: true
@@ -795,7 +963,6 @@ paths:
     get:
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: id
         required: true
@@ -814,13 +981,11 @@ paths:
     delete:
       parameters:
       - description: User ID
-        format: int64
         in: query
         name: user_id
         required: true
         type: integer
       - description: Subject ID
-        format: int64
         in: query
         name: subject_id
         required: true

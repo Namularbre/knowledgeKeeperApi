@@ -1,6 +1,6 @@
 # knowledgeKeeperApi
 
-Personal knowledge-keeper REST API written in Go. Auth (register / login / refresh) backed by MariaDB, JWT access tokens with opaque refresh tokens, OpenAPI/Swagger UI bundled in the binary.
+Personal knowledge-keeper REST API written in Go. Authentication and document metadata are backed by MariaDB; document files are stored in S3-compatible Garage. OpenAPI/Swagger UI is bundled in the binary.
 
 ---
 
@@ -43,6 +43,12 @@ The API looks for `.env` in the current working directory (use the project root 
 | `JWT_ISSUER` | no | `knowledgeKeeperApi` | `iss` claim |
 | `JWT_TTL` | no | `15m` | Access-token lifetime (Go duration: `15m`, `1h`, …) |
 | `JWT_REFRESH_TTL` | no | `168h` | Refresh-token lifetime (7 days) |
+| `S3_ENDPOINT` | yes | — | S3-compatible endpoint; Compose uses Garage at `http://garage:3900` |
+| `S3_REGION` | yes | — | S3 signing region; Compose uses `garage` |
+| `S3_BUCKET` | yes | — | Existing bucket to use for documents |
+| `S3_ACCESS_KEY` | yes | — | S3/Garage access key |
+| `S3_SECRET_KEY` | yes | — | S3/Garage secret key |
+| `DOCUMENT_MAX_SIZE_BYTES` | no | `10485760` | Per-file upload limit; maximum `1073741824` |
 | `MARIADB_ROOT_PASSWORD` | yes (compose) | — | Used by the MariaDB container only |
 
 Generate a strong `JWT_SECRET`:
@@ -61,7 +67,7 @@ openssl rand -base64 48
 docker compose up --build
 ```
 
-This starts MariaDB and the API. The first boot applies the auth schema automatically (`internal/auth/infra/sql/001_users.sql` is embedded in the binary).
+This starts MariaDB, Garage, and the API. On first boot the API applies its embedded database schemas, including the auth and documents tables.
 
 API: <http://localhost:8080>
 Swagger UI: <http://localhost:8080/swagger/index.html>
@@ -106,6 +112,10 @@ go run ./cmd/api
 | `POST` | `/auth/register` | none | Create a user |
 | `POST` | `/auth/login` | none | Exchange credentials for tokens |
 | `POST` | `/auth/refresh` | none | Rotate the token pair |
+| `POST` | `/documents` | bearer | Upload a PDF, DOCX, or UTF-8 text document |
+| `GET` | `/documents` | bearer | List documents owned by the authenticated user |
+| `GET` | `/documents/{id}/download` | bearer | Download an owned document |
+| `DELETE` | `/documents/{id}` | bearer | Delete an owned document and its stored object |
 | `GET` | `/swagger/*` | none | Swagger UI + raw spec |
 
 Quick smoke test:
@@ -143,7 +153,7 @@ as the `openapi-specification` workflow artifact.
 ### Where annotations live
 
 - General API metadata (title, version, security scheme): `cmd/api/main.go`
-- Per-route annotations: `internal/auth/infra/http/handlers.go`, `internal/infra/http/server.go`
+- Per-route annotations: `internal/auth/infra/http/handlers.go`, `internal/documents/infra/http/handlers.go`, `internal/infra/http/server.go`
 - DTOs referenced by `@Param` / `@Success` / `@Failure`: exported types in those same files
 
 Bearer auth is declared globally (`@securityDefinitions.apikey BearerAuth`); apply it to a route by adding `// @Security BearerAuth` to the handler godoc once you start protecting endpoints.
@@ -178,6 +188,10 @@ internal/
     app/                 Use cases (register, login, refresh)
     infra/               Adapters: bcrypt, JWT, MySQL repos, HTTP handlers
       sql/               Embedded bootstrap schema
+  documents/             Document upload, listing, download, and deletion
+    domain/              Document model and repository/storage ports
+    app/                 Document use cases and file validation
+    infra/               HTTP, MySQL, and S3-compatible Garage adapters
 docs/                    Generated OpenAPI artifacts (do not edit by hand)
 scripts/swag.sh          Regenerate OpenAPI spec
 ```
@@ -195,3 +209,18 @@ scripts/swag.sh          Regenerate OpenAPI spec
 | Regenerate OpenAPI | `./scripts/swag.sh` |
 | Build production binary | `go build -ldflags "-s -w -X github.com/Namularbre/knowledgeKeeperApi/internal/version.Version=$(cat VERSION)" -o bin/api ./cmd/api` |
 | Tidy dependencies | `go mod tidy` |
+
+### Document storage
+
+Compose provides the S3-compatible Garage service and configures the API to use path-style requests. Uploads are stored in the configured bucket; the API records document metadata and an opaque storage key in MariaDB. Document keys are never returned by the API. Only the owner can list, download, or delete their documents; sharing is not enabled yet.
+
+Upload a PDF, DOCX, or UTF-8 plain text file with a bearer access token. The multipart field names are `file`, `name`, and optional `description`:
+
+```sh
+curl -X POST http://localhost:8080/documents -H "Authorization: Bearer $TOKEN" -F "file=@notes.txt" -F "name=Notes" -F "description=Example"
+curl http://localhost:8080/documents -H "Authorization: Bearer $TOKEN"
+curl -OJ http://localhost:8080/documents/1/download -H "Authorization: Bearer $TOKEN"
+curl -X DELETE http://localhost:8080/documents/1 -H "Authorization: Bearer $TOKEN"
+```
+
+The upload response contains its ID and metadata, but not the storage key. Downloads and deletion return `404` for both missing documents and documents owned by someone else.
